@@ -302,7 +302,6 @@ function publicChapter(chapter) {
 }
 
 let catalogSnapshot = { at: 0, list: null };
-const CATALOG_CACHE_MS = 60 * 1000;
 
 function clearCatalogCache() {
   catalogSnapshot = { at: 0, list: null };
@@ -310,7 +309,6 @@ function clearCatalogCache() {
 
 async function publicCatalog() {
   const now = Date.now();
-  if (catalogSnapshot.list && now - catalogSnapshot.at < CATALOG_CACHE_MS) return catalogSnapshot.list;
   const rows = await db.collection("courses").find({}).sort({ createdAt: 1, title: 1 }).toArray();
   const list = await Promise.all(rows.map(async function (row) {
     return {
@@ -858,7 +856,7 @@ app.get("/api/catalog", route(async function (req, res) {
   const list = await publicCatalog();
   const user = await currentUser(req);
   const isAdmin = !!(user && user.role === "admin");
-  res.setHeader("Cache-Control", "private, max-age=60");
+  res.setHeader("Cache-Control", "private, no-store");
   res.json({ ok: true, catalog: isAdmin ? list : catalogForLearner(list) });
 }));
 

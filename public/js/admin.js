@@ -56,19 +56,54 @@
     return field && typeof field.value === "string" ? field.value : "";
   }
 
-  function focusStatus() {
-    var statusNode = document.querySelector(".admin-status");
-    if (statusNode && statusNode.scrollIntoView) statusNode.scrollIntoView({ block: "center" });
+  function paintStatus() {
+    var statusNode = root.querySelector(".admin-status");
+    if (statusNode) {
+      statusNode.textContent = status.text;
+      statusNode.classList.toggle("is-error", status.error);
+    }
+    var toast = root.querySelector(".admin-toast");
+    if (!status.text) {
+      if (toast) toast.remove();
+      return;
+    }
+    if (!toast) {
+      root.insertAdjacentHTML("beforeend", '<p class="admin-toast" role="status"></p>');
+      toast = root.querySelector(".admin-toast");
+    }
+    if (!toast) return;
+    toast.textContent = status.text;
+    toast.classList.toggle("is-error", status.error);
   }
 
   function focusLesson(lessonId) {
     var row = document.getElementById("lesson-row-" + lessonId);
-    if (!row) return;
-    row.classList.add("is-new");
-    if (row.scrollIntoView) row.scrollIntoView({ block: "center" });
+    if (row) row.classList.add("is-new");
   }
 
-  function render() {
+  function restoreScroll(mode, savedY) {
+    var scrolling = document.documentElement;
+    var previous = scrolling.style.scrollBehavior;
+    function go() {
+      scrolling.style.scrollBehavior = "auto";
+      if (mode === "bottom") {
+        var form = root.querySelector("[data-add-lesson]") || root.querySelector("[data-add-chapter]");
+        if (form && form.scrollIntoView) form.scrollIntoView({ block: "end", behavior: "auto" });
+        else window.scrollTo(0, scrolling.scrollHeight);
+      } else if (mode === "top") {
+        window.scrollTo(0, 0);
+      } else {
+        window.scrollTo(0, savedY);
+      }
+      scrolling.style.scrollBehavior = previous;
+    }
+    go();
+    requestAnimationFrame(go);
+  }
+
+  function render(scrollMode) {
+    var savedY = window.scrollY || document.documentElement.scrollTop || 0;
+    var mode = scrollMode || "keep";
     var user = window.VodStore.getStudent();
     if (!user) {
       root.innerHTML =
@@ -107,8 +142,7 @@
       panel +
       (status.text ? '<p class="admin-toast' + (status.error ? " is-error" : "") + '" role="status">' + window.VodUI.esc(status.text) + "</p>" : "");
     applyEnrollQuery();
-    var mark = root.querySelector(".applied-mark");
-    if (mark && mark.scrollIntoView) mark.scrollIntoView({ block: "nearest" });
+    restoreScroll(mode, savedY);
   }
 
   function applyEnrollQuery() {
@@ -590,37 +624,37 @@
         creatingCourse = false;
       }
       if (tab === "members") selectedUserId = "";
-      render();
+      render("top");
       return;
     }
     var pickCourse = event.target.closest("[data-pick-course]");
     if (pickCourse) {
       selectedCourseId = pickCourse.getAttribute("data-pick-course");
       creatingCourse = false;
-      render();
+      render("top");
       return;
     }
     if (event.target.closest("[data-new-course]")) {
       creatingCourse = true;
       selectedCourseId = "";
-      render();
+      render("top");
       return;
     }
     if (event.target.closest("[data-course-back]")) {
       creatingCourse = false;
       selectedCourseId = "";
-      render();
+      render("top");
       return;
     }
     var pickUser = event.target.closest("[data-pick-user]");
     if (pickUser) {
       selectedUserId = pickUser.getAttribute("data-pick-user");
-      render();
+      render("top");
       return;
     }
     if (event.target.closest("[data-member-back]")) {
       selectedUserId = "";
-      render();
+      render("top");
       return;
     }
     var toneButton = event.target.closest("[data-tone]");
@@ -662,12 +696,12 @@
       var listId = listLesson.getAttribute("data-list-lesson");
       var nextListed = listLesson.getAttribute("data-listed") !== "1";
       busy = true;
-      render();
+      listLesson.disabled = true;
       window.VodStore.setLessonListed(listId, nextListed).then(function (result) {
         busy = false;
-        setStatus(result.ok ? (nextListed ? "이 회차를 학습자에게 노출했습니다." : "이 회차를 학습자에게 숨겼습니다.") : result.message, !result.ok);
-        if (result.ok) rememberApplied("listed:" + listId);
-        render();
+        setStatus(result.ok ? (nextListed ? "이 회차를 강의 목록에 넣었습니다." : "이 회차를 강의 목록에서 뺐습니다.") : result.message, !result.ok);
+        if (result.ok) rememberApplied("listed:" + listId, true);
+        render("keep");
       });
       return;
     }
@@ -763,7 +797,7 @@
         busy = false;
         if (result.ok) selectedCourseId = "";
         setStatus(result.ok ? "강의를 삭제했습니다." : result.message, !result.ok);
-        render();
+        render(result.ok ? "top" : "keep");
       });
       return;
     }
@@ -807,8 +841,7 @@
       var chapterTitle = chapterInput ? chapterInput.value.trim() : "";
       if (!chapterTitle) {
         setStatus("챕터 이름을 입력해 주세요.", true);
-        render();
-        focusStatus();
+        paintStatus();
         return;
       }
       busy = true;
@@ -830,14 +863,12 @@
       var nextNumber = numberInput ? numberInput.value.trim() : "";
       if (nextTitle.length < 2) {
         setStatus("회차 제목을 두 글자 이상 입력해 주세요.", true);
-        render();
-        focusStatus();
+        paintStatus();
         return;
       }
       if (nextNumber && !/^[0-9][0-9.\-]*$/.test(nextNumber.replace(/\s+/g, ""))) {
         setStatus("회차 번호는 숫자로 입력해 주세요. 예: 01, 1-1", true);
-        render();
-        focusStatus();
+        paintStatus();
         return;
       }
       busy = true;
@@ -938,10 +969,15 @@
         tone: fieldValue(addCourse, "tone")
       }).then(function (result) {
         busy = false;
+        if (!result.ok) {
+          setStatus(result.message, true);
+          paintStatus();
+          return;
+        }
         creatingCourse = false;
-        if (result.ok && result.id) selectedCourseId = result.id;
-        setStatus(result.ok ? "강의를 추가했습니다. 소개와 영상을 이어서 올려 주세요." : result.message, !result.ok);
-        render();
+        if (result.id) selectedCourseId = result.id;
+        setStatus("강의를 추가했습니다. 소개와 영상을 이어서 올려 주세요.");
+        render("top");
       });
       return;
     }
@@ -974,18 +1010,20 @@
       var newChapterTitle = fieldValue(chapterForm, "title").trim();
       if (!newChapterTitle) {
         setStatus("챕터 이름을 입력해 주세요.", true);
-        render();
-        focusStatus();
+        paintStatus();
         return;
       }
       var chapterCourseId = chapterForm.getAttribute("data-add-chapter");
+      var chapterSubmit = chapterForm.querySelector('button[type="submit"]');
       busy = true;
+      if (chapterSubmit) chapterSubmit.disabled = true;
       setStatus("챕터를 추가하는 중입니다.");
+      paintStatus();
       window.VodStore.addChapter(chapterCourseId, newChapterTitle).then(function (result) {
         busy = false;
         setStatus(result.ok ? "챕터를 추가했습니다." : result.message, !result.ok);
         rememberApplied("chapter:" + chapterCourseId + ":" + result.index, result.ok);
-        render();
+        render("bottom");
       });
       return;
     }
@@ -999,26 +1037,24 @@
     var lessonTitle = fieldValue(form, "title").trim();
     if (!chapterTitle) {
       setStatus("챕터 이름을 입력해 주세요. 새 이름이면 새 챕터가 만들어집니다.", true);
-      render();
-      focusStatus();
+      paintStatus();
       return;
     }
     if (lessonTitle.length < 2) {
       setStatus("회차 제목을 두 글자 이상 입력한 뒤 회차 추가를 눌러 주세요.", true);
-      render();
-      focusStatus();
+      paintStatus();
       return;
     }
     if (file && !isVideo(file)) {
       setStatus("동영상 파일만 올릴 수 있습니다.", true);
-      render();
-      focusStatus();
+      paintStatus();
       return;
     }
+    var lessonSubmit = form.querySelector('button[type="submit"]');
     busy = true;
+    if (lessonSubmit) lessonSubmit.disabled = true;
     setStatus(file ? "회차를 추가하고 영상을 저장하는 중입니다." : "회차를 추가하는 중입니다.");
-    render();
-    focusStatus();
+    paintStatus();
     window.VodStore.addLesson({
       courseId: form.getAttribute("data-add-lesson"),
       chapterTitle: chapterTitle,
@@ -1027,32 +1063,32 @@
     }).then(function (created) {
       if (!created.ok) {
         busy = false;
+        if (lessonSubmit) lessonSubmit.disabled = false;
         setStatus(created.message, true);
-        render();
-        focusStatus();
+        paintStatus();
         return;
       }
       if (!file) {
         busy = false;
         setStatus(chapterTitle + " 챕터에 '" + lessonTitle + "' 회차를 추가했습니다.");
         rememberApplied("lesson:" + created.id, true);
-        render();
+        render("bottom");
         focusLesson(created.id);
         return;
       }
-      render();
+      render("bottom");
       focusLesson(created.id);
       window.VodStore.saveVideo(created.id, file).then(function (result) {
         busy = false;
         setStatus(result.ok ? chapterTitle + " 챕터에 회차와 영상을 저장했습니다." : "회차는 추가됐지만 영상을 저장하지 못했습니다. " + result.message, !result.ok);
         rememberApplied("video:" + created.id, result.ok);
-        render();
+        render("bottom");
         focusLesson(created.id);
       });
     });
   });
 
-  window.onVodLogin = function () { render(); };
+  window.onVodLogin = function () { render("top"); };
   render();
   });
 })();

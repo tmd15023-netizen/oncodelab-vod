@@ -166,9 +166,9 @@
   }
 
   function fetchCatalog(fresh) {
-    var settings = { credentials: "same-origin" };
-    if (fresh) settings.cache = "reload";
-    return fetch("/api/catalog", settings).then(function (response) {
+    var path = "/api/catalog" + (fresh ? "?t=" + Date.now() : "");
+    var settings = { credentials: "same-origin", cache: fresh ? "reload" : "no-store" };
+    return fetch(path, settings).then(function (response) {
       return response.json().catch(function () {
         return { ok: false, message: "서버에 연결하지 못했습니다. 서버 주소로 페이지를 열어 주세요." };
       });
@@ -607,6 +607,70 @@
     });
   }
 
+  function lessonInCatalog(lessonId) {
+    var found = false;
+    if (!window.VodCatalog) return false;
+    window.VodCatalog.courses.forEach(function (course) {
+      (course.chapters || []).forEach(function (chapter) {
+        (chapter.lessons || []).forEach(function (lesson) {
+          if (lesson.id === lessonId) found = true;
+        });
+      });
+    });
+    return found;
+  }
+
+  function placeLesson(input, id) {
+    if (!id || lessonInCatalog(id) || !window.VodCatalog) return;
+    var course = null;
+    window.VodCatalog.courses.forEach(function (item) {
+      if (item.id === input.courseId) course = item;
+    });
+    if (!course) return;
+    if (!course.chapters) course.chapters = [];
+    var chapter = null;
+    course.chapters.forEach(function (entry) {
+      if (entry.title === input.chapterTitle) chapter = entry;
+    });
+    if (!chapter) {
+      chapter = { title: input.chapterTitle, lessons: [] };
+      course.chapters.push(chapter);
+    }
+    chapter.lessons.push({
+      id: id,
+      title: input.title,
+      summary: input.summary || "",
+      seconds: 0,
+      listed: false
+    });
+  }
+
+  function placeChapter(courseId, title) {
+    if (!title || !window.VodCatalog) return;
+    var course = null;
+    window.VodCatalog.courses.forEach(function (item) {
+      if (item.id === courseId) course = item;
+    });
+    if (!course) return;
+    if (!course.chapters) course.chapters = [];
+    var exists = false;
+    course.chapters.forEach(function (entry) {
+      if (entry.title === title) exists = true;
+    });
+    if (!exists) course.chapters.push({ title: title, lessons: [] });
+  }
+
+  function patchLessonListed(lessonId, listed) {
+    if (!window.VodCatalog) return;
+    window.VodCatalog.courses.forEach(function (course) {
+      (course.chapters || []).forEach(function (chapter) {
+        (chapter.lessons || []).forEach(function (lesson) {
+          if (lesson.id === lessonId) lesson.listed = !!listed;
+        });
+      });
+    });
+  }
+
   function addLesson(input) {
     if (!requireAdmin()) return Promise.resolve({ ok: false, message: "관리자만 회차를 추가할 수 있습니다." });
     return api("/api/lessons", {
@@ -621,6 +685,7 @@
       if (!created.ok) return created;
       return refresh(true).then(function () {
         applyLibrary();
+        placeLesson(input, created.id);
         return { ok: true, id: created.id };
       });
     });
@@ -777,6 +842,7 @@
       if (!result.ok) return result;
       return refresh(true).then(function () {
         applyLibrary();
+        placeChapter(courseId, title);
         return { ok: true, index: result.index };
       });
     });
@@ -832,6 +898,7 @@
       if (!result.ok) return result;
       return refresh(true).then(function () {
         applyLibrary();
+        patchLessonListed(lessonId, listed);
         return { ok: true, listed: !!listed };
       });
     });
